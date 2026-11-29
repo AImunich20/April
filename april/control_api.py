@@ -13,6 +13,9 @@ API ของ Control Center ในแอป Mac (/api/*) — โครงเด
   GET  /api/tools · POST /api/tools/{name}/run                    เครื่องมือในตัว + ทดลองรัน (ไม่ผ่านโมเดล)
   GET  /api/vision · POST /api/vision/frame · POST /api/vision/event · POST /api/vision/stopped
   GET  /api/vision/demand?wait= · DELETE /api/vision/watches/{id}   การมองเห็น (april/vision.py)
+  GET  /api/profile · POST /api/profile · DELETE /api/profile/{id}   โปรไฟล์ส่วนตัวแบบมีหมวด
+  GET  /api/privacy · POST /api/privacy/preview · POST /api/privacy/export · POST /api/privacy/wipe
+                                                                  ความเป็นส่วนตัว: สถานะ, ทดลองปิดบัง, ส่งออก, ลบทั้งหมด
   GET  /api/config · GET /api/version
 ค่าตั้งแก้ที่ไฟล์ .env (แอปเขียนให้) แล้วเริ่มเซิร์ฟเวอร์ใหม่
 """
@@ -30,6 +33,8 @@ from pydantic import BaseModel
 from april import __version__, observability, system_monitor
 from april.agent.prompts import system_prompt
 from april.config import settings
+from april.memory.store import PROFILE_CATEGORIES, SHARE_LEVELS
+from april.privacy import keys, redact
 from april.llm.ollama import OllamaProvider
 from april.tools.builtin import tz
 from april.tools.registry import ToolContext
@@ -41,6 +46,22 @@ _KEYS = ("ANTHROPIC_API_KEY", "OLLAMA_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KE
 
 class NoteIn(BaseModel):
     text: str
+
+
+class ProfileIn(BaseModel):
+    category: str
+    label: str
+    value: str = ""
+    share: str | None = None
+    id: int | None = None
+
+
+class PreviewIn(BaseModel):
+    text: str
+
+
+class WipeIn(BaseModel):
+    confirm: str = ""
 
 
 class UnloadIn(BaseModel):
@@ -91,10 +112,10 @@ def register(app: FastAPI, get_agent: Callable) -> None:
         since = time.time() - 86400
         totals = agent.router.totals()
         chain = [m.id for m in agent.router.plan(None)]
-        ollama = await OllamaProvider().health()
+        ollama = {"online": False, "error": "ไม่ใช้"} if settings.is_api else await OllamaProvider().health()
         loaded = [m["name"] for m in await system_monitor.loaded_models()] if ollama.get("online") else []
         return {
-            "uptime_seconds": round(time.time() - STARTED),
+            "edition": settings.edition, "uptime_seconds": round(time.time() - STARTED),
             "active_runs": len(agent.running),
             "runs_24h": agent.store.run_stats(since),
             "llm_calls": totals["calls"], "llm_errors": totals["errors"],
@@ -127,6 +148,12 @@ def register(app: FastAPI, get_agent: Callable) -> None:
     @app.get("/api/models")
     async def models():
         agent = get_agent()
+        described = agent.router.describe()
+        base = {"edition": settings.edition, "default": settings.default_model,
+                "auto_order": agent.router.catalog.auto_order}
+        if agent.router.catalog.local is None:      # AprilAPI — ไม่มีโมเดลในเครื่อง ไม่ถาม Ollama
+            return {**base, "ollama": {"online": False, "error": "ไม่ใช้"}, "local": None, "cloud": described,
+                    "unused": []}
         health = await OllamaProvider().health()
         installed = {}
         try:
@@ -137,13 +164,11 @@ def register(app: FastAPI, get_agent: Callable) -> None:
         except Exception:  # noqa: BLE001 — Ollama ปิดอยู่ก็ยังแสดง cloud ได้
             pass
         loaded = {m["name"] for m in await system_monitor.loaded_models()}
-        described = agent.router.describe()
         local = next(d for d in described if d["local"])
         name = local["model"]
         local.update(installed=name in installed or f"{name}:latest" in installed, loaded=name in loaded,
                      info=installed.get(name) or installed.get(f"{name}:latest") or {})
-        return {"default": settings.default_model, "auto_order": agent.router.catalog.auto_order,
-                "ollama": {"online": health.get("online", False), "error": health.get("error")},
+        return {**base, "ollama": {"online": health.get("online", False), "error": health.get("error")},
                 "local": local, "cloud": [d for d in described if not d["local"]],
                 "unused": [{"name": n, "size": i.get("size")} for n, i in installed.items()
                            if n not in (name, f"{name}:latest")]}
@@ -152,6 +177,8 @@ def register(app: FastAPI, get_agent: Callable) -> None:
     async def warm():
         """โหลดโมเดลในเครื่องขึ้น RAM ไว้ก่อน (แอปเรียกทันทีที่ผู้ใช้เรียก April) — ไม่รอให้โหลดเสร็จ"""
         local = get_agent().router.catalog.local
+        if local is None:
+            return {"ok": True, "model": None}       # AprilAPI ไม่มีอะไรต้องโหลดขึ้น RAM
 
         async def load():
             try:
@@ -221,9 +248,10 @@ def register(app: FastAPI, get_agent: Callable) -> None:
 
     @app.get("/api/persona")
     async def persona():
-        notes = get_agent().store.notes(30)
+        store = get_agent().store
         return {"name": settings.name, "owner_name": settings.owner_name, "language": settings.language,
-                "particle": settings.particle, "timezone": settings.timezone, "system_prompt": system_prompt(notes)}
+                "particle": settings.particle, "timezone": settings.timezone,
+                "system_prompt": system_prompt(store.notes(30), store.profile())}
 
     @app.get("/api/tools")
     async def tools():
@@ -275,6 +303,57 @@ def register(app: FastAPI, get_agent: Callable) -> None:
         observability.log("vision_watch_removed", id=watch_id)
         return {"ok": True}
 
+    # ------------------------------------------------------------------ ข้อมูลส่วนตัว
+    @app.get("/api/profile")
+    async def profile():
+        return {"items": get_agent().store.profile(), "categories": PROFILE_CATEGORIES, "levels": list(SHARE_LEVELS)}
+
+    @app.post("/api/profile")
+    async def save_profile(body: ProfileIn):
+        try:
+            item_id = get_agent().store.set_profile(body.category, body.label, body.value, body.share, body.id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"id": item_id}
+
+    @app.delete("/api/profile/{item_id}")
+    async def delete_profile(item_id: int):
+        if not get_agent().store.delete_profile(item_id):
+            raise HTTPException(404, "ไม่พบช่องนี้")
+        return {"ok": True}
+
+    @app.get("/api/privacy")
+    async def privacy():
+        store = get_agent().store
+        items = store.profile()
+        return {"edition": settings.edition, "app_name": settings.app_name,
+                "encrypted": store.encrypted, "has_key": store.cipher is not None, "key_location": keys.where(),
+                "redact": settings.redact, "vision_llm": settings.vision_llm_enabled,
+                "vision_cloud": settings.vision_cloud, "db_path": store.path, "counts": store.counts(),
+                "profile_levels": {lvl: sum(p["share"] == lvl for p in items) for lvl in SHARE_LEVELS},
+                "cloud_models": [m.label or m.model for m in get_agent().router.catalog.cloud if m.ready()]}
+
+    @app.post("/api/privacy/preview")
+    async def privacy_preview(body: PreviewIn):
+        """ข้อความนี้ถ้าส่งให้ cloud จะเห็นเป็นอะไร (ทดลองในแท็บความเป็นส่วนตัว)"""
+        guard = redact.Redactor.for_cloud()
+        return {"sent": guard.text(body.text) if guard else body.text,
+                "found": [{"token": t, "value": v} for t, v in (guard.found.items() if guard else [])]}
+
+    @app.post("/api/privacy/export")
+    async def privacy_export():
+        observability.log("privacy_export")
+        return get_agent().store.export()
+
+    @app.post("/api/privacy/wipe")
+    async def privacy_wipe(body: WipeIn):
+        if body.confirm != "ลบทั้งหมด":
+            raise HTTPException(400, 'ต้องยืนยันด้วยข้อความ "ลบทั้งหมด"')
+        counts = get_agent().store.wipe()
+        cleared = observability.wipe()
+        observability.log("privacy_wipe", **counts)
+        return {"ok": True, "deleted": counts, "logs_cleared": cleared}
+
     @app.get("/api/config")
     async def config():
         agent = get_agent()
@@ -287,7 +366,9 @@ def register(app: FastAPI, get_agent: Callable) -> None:
                 nxt += timedelta(days=1)
         return {"name": settings.name, "owner_name": settings.owner_name, "language": settings.language,
                 "timezone": settings.timezone, "default_model": settings.default_model,
-                "local_model": agent.router.catalog.local.model, "briefing_time": settings.briefing_time,
+                "edition": settings.edition, "app_name": settings.app_name,
+                "local_model": agent.router.catalog.local.model if agent.router.catalog.local else None,
+                "briefing_time": settings.briefing_time,
                 "next_briefing": nxt.timestamp() if nxt else None, "allow_actions": settings.allow_actions,
                 "checklist_enabled": settings.checklist_enabled, "notify_mac": settings.notify_mac,
                 "host": settings.host, "port": settings.port, "api_token_set": bool(settings.api_token),

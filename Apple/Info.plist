@@ -2,10 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key>				<string>April</string>
-	<key>CFBundleDisplayName</key>			<string>April</string>
-	<key>CFBundleIdentifier</key>			<string>app.april.mac</string>
-	<key>CFBundleExecutable</key>			<string>April</string>
+	<key>CFBundleName</key>				<string>__APPNAME__</string>
+	<key>CFBundleDisplayName</key>			<string>__APPNAME__</string>
+	<key>CFBundleIdentifier</key>			<string>__BUNDLEID__</string>
+	<key>CFBundleExecutable</key>			<string>__APPNAME__</string>
+	<!-- local = April (โมเดลในเครื่อง + cloud) · api = AprilAPI (Claude API อย่างเดียว) — Apple/Sources/Edition.swift -->
+	<key>AprilEdition</key>				<string>__EDITION__</string>
 	<key>CFBundleIconFile</key>			<string>AppIcon</string>
 	<key>CFBundlePackageType</key>			<string>APPL</string>
 	<key>CFBundleShortVersionString</key>		<string>__VERSION__</string>

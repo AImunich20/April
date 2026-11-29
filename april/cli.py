@@ -24,9 +24,9 @@ if not sys.stdout.isatty():
 
 def _agent():
     from april.agent.loop import Agent
-    from april.memory.store import Store
+    from april.memory.store import open_store
 
-    return Agent(Store(settings.db_path))
+    return Agent(open_store())
 
 
 async def _print_turn(agent, text: str, session_id: str | None, model: str | None) -> str | None:

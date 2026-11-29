@@ -24,7 +24,8 @@ from april.config import settings
 from april.llm.router import Router
 from april.memory.store import Store
 from april.observability import log
-from april.tools import builtin, files, media, vision  # noqa: F401 — ลงทะเบียนเครื่องมือในตัว
+from april.privacy import redact
+from april.tools import builtin, files, media, profile, vision  # noqa: F401 — ลงทะเบียนเครื่องมือในตัว
 from april.tools.registry import ToolContext, ToolRegistry, registry as default_registry
 
 Emit = Callable[[dict], None]
@@ -46,6 +47,7 @@ def _storable(msg: dict) -> dict:
 class Agent:
     def __init__(self, store: Store, router: Router | None = None, tools: ToolRegistry | None = None):
         self.store = store
+        redact.attach(store.profile)                     # redactor รู้ค่าโปรไฟล์ที่ต้องปิดบัง
         self.router = router or Router()
         self.tools = tools or default_registry
         self.running: dict[str, asyncio.Task] = {}      # งานที่กำลังทำ (หยุดได้จากแท็บ "งาน" ของ Control Center)
@@ -135,7 +137,8 @@ class Agent:
         user_msg: dict = {"role": "user", "content": content, "text": text}
         if images:
             user_msg["images"] = images
-        convo = [{"role": "system", "content": system_prompt(self.store.notes(30))}, *history, user_msg]
+        convo = [{"role": "system", "content": system_prompt(self.store.notes(30), self.store.profile())}, *history,
+                 user_msg]
         new: list[dict] = [user_msg]
         ctx = ToolContext(store=self.store, session_id=sid, allow_actions=settings.allow_actions)
 

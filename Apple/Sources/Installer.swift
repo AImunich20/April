@@ -17,6 +17,8 @@ final class Installer {
     enum Step: Int, CaseIterable, Identifiable {
         case code, uv, python, packages, ollama, model
         var id: Int { rawValue }
+        /// ขั้นที่รุ่นนี้ต้องทำ — AprilAPI ไม่มีโมเดลในเครื่อง จึงไม่ติดตั้ง Ollama และไม่ดาวน์โหลดโมเดล (~3 GB)
+        static var needed: [Step] { Edition.isAPI ? allCases.filter { $0 != .ollama && $0 != .model } : allCases }
         var title: String {
             switch self {
             case .code: "คัดลอกโค้ด April"
@@ -74,8 +76,10 @@ final class Installer {
         try await ensureUV()
         try await ensurePython()
         try await installPackages()
-        try await ensureOllama()
-        try await ensureModel()
+        if !Edition.isAPI {
+            try await ensureOllama()
+            try await ensureModel()
+        }
         try Installer.appVersion.write(to: root.appendingPathComponent(".april-installed"), atomically: true, encoding: .utf8)
         step = nil
     }
@@ -93,6 +97,7 @@ final class Installer {
         if !FileManager.default.fileExists(atPath: env.path), FileManager.default.fileExists(atPath: example.path) {
             try? FileManager.default.copyItem(at: example, to: env)
         }
+        if Edition.isAPI { try? EnvFile(url: env).write(["APRIL_EDITION": "api"]) }   // รัน python -m april เองก็เป็น AprilAPI
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: env.path)   // มี API key
         finish(.code)
     }

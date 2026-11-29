@@ -12,7 +12,8 @@ from datetime import datetime
 
 from april.tools.builtin import thai_datetime, tz
 from april.tools.registry import ToolOutput, registry
-from april.vision import hub
+from april.config import settings
+from april.vision import hub, local_keys
 
 _NO_CAMERA = ("ERROR: กล้องไม่ส่งภาพมา — การมองเห็นอาจปิดอยู่ หรือแอป April ไม่ได้เปิด/ยังไม่ได้รับสิทธิ์กล้อง "
               "(เปิดได้ที่ศูนย์ควบคุม › แท็บการมองเห็น) บอกเจ้านายตามนี้ ห้ามเดาว่าเห็นอะไร")
@@ -52,13 +53,19 @@ async def vision_events(minutes: int = 60) -> list[dict] | str:
 
 @registry.tool("watch_for", "สั่งให้ April เฝ้ากล้องแล้วบอกเจ้านาย (พูด + แจ้งเตือน) เมื่อเห็นสิ่งที่กำหนด "
                "เช่น \"บอกเมื่อแมวขึ้นโต๊ะ\" \"ถ้ามีคนเข้ามาให้บอก\" \"บอกเมื่อผมยกมือ\" — "
-               "กล้องจะเปิดค้างระหว่างเฝ้าดู · ค่าเริ่มต้นแจ้งครั้งเดียวแล้วเลิก (repeat=true = แจ้งทุกครั้งที่เห็น)",
+               "กล้องจะเปิดค้างระหว่างเฝ้าดู · ค่าเริ่มต้นแจ้งครั้งเดียวแล้วเลิก (repeat=true = แจ้งทุกครั้งที่เห็น)"
+               + ("" if settings.vision_llm_enabled else
+                  " · รุ่นนี้ตรวจบนเครื่องเท่านั้น: คน ใบหน้า แมว สุนัข หรือชื่อวัตถุภาษาอังกฤษ (เช่น cup)"),
                {"type": "object", "properties": {
                    "target": {"type": "string", "description": "สิ่งที่ต้องดู อธิบายเป็นประโยคชัดๆ"},
                    "minutes": {"type": "number", "description": "เฝ้านานกี่นาที (ค่าเริ่มต้น 60 สูงสุด 1440)"},
                    "repeat": {"type": "boolean"}},
                 "required": ["target"]})
 async def watch_for(target: str, minutes: float = 60, repeat: bool = False) -> str:
+    if not settings.vision_llm_enabled and not local_keys(target):
+        return ("ERROR: รุ่นนี้เฝ้าดูได้เฉพาะสิ่งที่ตรวจจับบนเครื่อง: คน ใบหน้า แมว สุนัข และวัตถุที่โมเดล Core ML รู้จัก"
+                " (ระบุเป็นชื่อภาษาอังกฤษ เช่น cup, bottle) — ภาพกล้องไม่ถูกส่งให้ Claude ตรวจเบื้องหลัง"
+                " · ถ้าต้องดูรายละเอียด ให้เจ้านายถามแล้วใช้ look แทน")
     w = hub.add_watch(target, minutes, repeat)
     hub.demand("watch")
     note = "" if hub.online else " (กล้องจะเปิดเองถ้าการมองเห็นอยู่ในโหมดเปิดเมื่อต้องใช้หรือเปิดตลอด)"

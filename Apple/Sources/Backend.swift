@@ -16,12 +16,12 @@ enum Phase: Equatable {
 
 @MainActor @Observable
 final class Backend {
-    var phase: Phase = .working("กำลังเปิด April…")
+    var phase: Phase = .working("กำลังเปิด \(Edition.appName)…")
     var log = ""
     var online = false
     private(set) var root: URL?
     var installer: Installer?
-    let port = 8100
+    let port = Edition.port
 
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
     /// APRIL_API_TOKEN ใน .env (ตั้งเมื่อเปิดให้เครื่องอื่นเรียก) — ทุกคำขอของแอปแนบให้เอง
@@ -37,7 +37,7 @@ final class Backend {
     }
 
     nonisolated static var supportRoot: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("April")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Edition.appName)
     }
 
     nonisolated static var repoSlug: String {
@@ -59,6 +59,8 @@ final class Backend {
 
     var isAppInstall: Bool { root?.standardized.path == Backend.supportRoot.standardized.path }
     var envFile: URL? { root?.appendingPathComponent(".env") }
+    /// โฟลเดอร์ข้อมูล (ฐานข้อมูล log pid) — ติดตั้งจากแอป = <root>/data · โค้ดในเครื่องนักพัฒนา = ตามรุ่น (AprilAPI: data/api)
+    var dataDir: URL? { root?.appendingPathComponent(isAppInstall ? "data" : Edition.devDataSubdir) }
     private var python: URL? { root?.appendingPathComponent(".venv/bin/python") }
 
     private var sayLine: @Sendable (String) -> Void {
@@ -67,7 +69,7 @@ final class Backend {
 
     // ---- health
     func healthy() async -> Bool {
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:8100/health")!)
+        var req = URLRequest(url: baseURL.appendingPathComponent("health"))
         req.timeoutInterval = 2
         authorize(&req)
         guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
@@ -101,7 +103,7 @@ final class Backend {
 
     // ---- เปิดระบบ: (ติดตั้ง) -> Ollama -> เซิร์ฟเวอร์ April
     func boot() async {
-        phase = .working("กำลังเปิด April…")
+        phase = .working("กำลังเปิด \(Edition.appName)…")
         let up = await healthy()
         resolveRoot()
         let target = root ?? (Installer.bundledCode != nil ? Backend.supportRoot : nil)
@@ -112,7 +114,8 @@ final class Backend {
         if target.standardized.path == Backend.supportRoot.standardized.path, Installer.needed(target) {
             let inst = Installer(root: target)
             installer = inst
-            phase = .working(Installer.installedVersion(target) == nil ? "ติดตั้ง April ครั้งแรก" : "อัปเดต April เป็น \(Installer.appVersion)")
+            phase = .working(Installer.installedVersion(target) == nil ? "ติดตั้ง \(Edition.appName) ครั้งแรก"
+                             : "อัปเดต \(Edition.appName) เป็น \(Installer.appVersion)")
             do { try await inst.run() } catch { phase = .failed(error.localizedDescription); return }
             installer = nil
             root = target
@@ -133,41 +136,44 @@ final class Backend {
     }
 
     func start() async {
-        guard let root, let python, FileManager.default.isExecutableFile(atPath: python.path) else {
-            phase = .failed("ไม่พบ Python ของ April (.venv) — ลองติดตั้งใหม่")
+        guard let root, let data = dataDir, let python, FileManager.default.isExecutableFile(atPath: python.path) else {
+            phase = .failed("ไม่พบ Python ของ \(Edition.appName) (.venv) — ลองติดตั้งใหม่")
             return
         }
-        phase = .working("กำลังเปิด Ollama…")
-        await Installer.startOllama(logDir: root.appendingPathComponent("data/logs"), runDir: root.appendingPathComponent("data/run"))
-        phase = .working("กำลังเปิด April…")
-        let logs = root.appendingPathComponent("data/logs"), run = root.appendingPathComponent("data/run")
+        let logs = data.appendingPathComponent("logs"), run = data.appendingPathComponent("run")
+        if !Edition.isAPI {                  // AprilAPI ไม่ใช้ Ollama
+            phase = .working("กำลังเปิด Ollama…")
+            await Installer.startOllama(logDir: logs, runDir: run)
+        }
+        phase = .working("กำลังเปิด \(Edition.appName)…")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         await Shell.run("/bin/bash", ["-c", "nohup \"$0\" -m april serve >> \"$1\" 2>&1 & echo $! > \"$2\"",
                                       python.path, logs.appendingPathComponent("server.log").path,
                                       run.appendingPathComponent("april.pid").path],
-                        in: root, env: ["APRIL_PORT": String(port)], onLine: sayLine)
+                        in: root, env: ["APRIL_PORT": String(port), "APRIL_EDITION": Edition.id, "APRIL_DATA_DIR": data.path],
+                        onLine: sayLine)
         if await waitHealthy(seconds: 40) { online = true; phase = .ready }
-        else { phase = .failed("เปิด April ไม่สำเร็จ — ดู data/logs/server.log") }
+        else { phase = .failed("เปิด \(Edition.appName) ไม่สำเร็จ — ดู \(logs.path)/server.log") }
     }
 
     func stop() async {
-        guard let root = root ?? resolveRoot() else { return }
-        let pidFile = root.appendingPathComponent("data/run/april.pid")
+        guard root ?? resolveRoot() != nil, let data = dataDir else { return }
+        let pidFile = data.appendingPathComponent("run/april.pid")
         if let pid = (try? String(contentsOf: pidFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
            !pid.isEmpty {
             await Shell.run("/bin/kill", [pid])
             try? FileManager.default.removeItem(at: pidFile)
         } else {
             // เปิดจากที่อื่น (python -m april serve ในเทอร์มินัล) -> หยุดตามพอร์ต
-            await Shell.run("/bin/bash", ["-c", "lsof -ti tcp:8100 -sTCP:LISTEN | xargs kill 2>/dev/null; true"])
+            await Shell.run("/bin/bash", ["-c", "lsof -ti tcp:\(port) -sTCP:LISTEN | xargs kill 2>/dev/null; true"])
         }
         for _ in 0..<20 where await healthy() { try? await Task.sleep(for: .milliseconds(250)) }
         online = false
     }
 
     func restart() async {
-        phase = .working("กำลังเริ่ม April ใหม่…")
+        phase = .working("กำลังเริ่ม \(Edition.appName) ใหม่…")
         await stop()
         await start()
     }

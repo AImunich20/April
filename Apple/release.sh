@@ -10,7 +10,9 @@
 #  ตัวเลือก: --notes "ข้อความ"  (ไม่ใส่ = สรุปจาก commit ตั้งแต่รุ่นก่อน) · --draft · --allow-dirty
 #           --beta  ออกเป็นรุ่นทดสอบ (prerelease) — แอปเห็นเฉพาะผู้ที่เปิด "รับรุ่นทดสอบ" ในตั้งค่า › อัปเดต
 #
-#  ขั้นตอน: เขียน VERSION -> commit "release vX" -> tag vX -> push main + tag -> build .dmg + .zip -> gh release create
+#  ขั้นตอน: เขียน VERSION -> commit "release vX" -> tag vX -> push main + tag
+#           -> build April + AprilAPI (.dmg + .zip ของแต่ละแอป) -> gh release create (ไฟล์ทั้ง 4 ใน release เดียว)
+#  แต่ละแอปอัปเดตจากไฟล์ของตัวเอง (April-<รุ่น>.zip / AprilAPI-<รุ่น>.zip — Apple/Sources/Edition.swift)
 #  ต้องมี gh ที่ล็อกอินแล้ว (gh auth login)
 # =============================================================================
 set -euo pipefail
@@ -67,6 +69,8 @@ git push -q origin "$TAG"
 echo "  ✔ push main + $TAG"
 
 "$HERE/build.sh" --dmg
+"$HERE/build.sh" --edition api --dmg
 gh release create "$TAG" "$HERE/dist/April-$NEW.dmg" "$HERE/dist/April-$NEW.zip" \
+  "$HERE/dist/AprilAPI-$NEW.dmg" "$HERE/dist/AprilAPI-$NEW.zip" \
   --title "April $NEW" --notes "$NOTES" $DRAFT $BETA
 echo "  ✔ GitHub Release $TAG"

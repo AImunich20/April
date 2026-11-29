@@ -29,12 +29,21 @@ struct OverviewTab: View {
                 Stat(label: "เปิดมาแล้ว", value: Fmt.seconds(o.num("uptime_seconds")))
             }
             HStack(alignment: .top, spacing: 12) {
-                Card(title: "Ollama (โมเดลในเครื่อง)", trailing: AnyView(StatusDot(ok: ollama.bool("online")))) {
-                    KV(k: "สถานะ", v: ollama.bool("online") == true ? "ออนไลน์" : "ออฟไลน์ \(ollama.str("error") ?? "")")
-                    KV(k: "ติดตั้งไว้", v: "\(Fmt.count(ollama.num("installed"))) โมเดล")
-                    KV(k: "โหลดค้างใน RAM", v: ollama.strs("loaded").isEmpty ? "–" : ollama.strs("loaded").joined(separator: ", "))
+                if Edition.isAPI {
+                    let ready = cloud.strs("ready")
+                    Card(title: "Claude API", trailing: AnyView(StatusDot(ok: !ready.isEmpty))) {
+                        KV(k: "พร้อมใช้", v: ready.isEmpty ? "ยังไม่ได้ใส่ ANTHROPIC_API_KEY (แท็บโมเดล)" : ready.joined(separator: ", "))
+                        KV(k: "พักไว้", v: cloud.strs("cooling").isEmpty ? "–" : cloud.strs("cooling").joined(separator: ", "))
+                        KV(k: "ข้อมูลส่วนตัว", v: "อยู่บนเครื่อง · ดูแท็บความเป็นส่วนตัว")
+                    }
+                } else {
+                    Card(title: "Ollama (โมเดลในเครื่อง)", trailing: AnyView(StatusDot(ok: ollama.bool("online")))) {
+                        KV(k: "สถานะ", v: ollama.bool("online") == true ? "ออนไลน์" : "ออฟไลน์ \(ollama.str("error") ?? "")")
+                        KV(k: "ติดตั้งไว้", v: "\(Fmt.count(ollama.num("installed"))) โมเดล")
+                        KV(k: "โหลดค้างใน RAM", v: ollama.strs("loaded").isEmpty ? "–" : ollama.strs("loaded").joined(separator: ", "))
+                    }
                 }
-                Card(title: "เรียก April (Dynamic Island)", trailing: AnyView(
+                Card(title: "เรียก \(Edition.appName) (Dynamic Island)", trailing: AnyView(
                     Button { app.summon() } label: { Label("เรียกตอนนี้", systemImage: "waveform.circle") }.buttonStyle(AccentButtonStyle()))) {
                     KV(k: "คีย์ลัด", v: app.hotkey.choice.label)
                     KV(k: "เรียกด้วยเสียง", v: app.wake.enabled ? (app.wake.listening ? "รอฟัง \"April\"" : "พัก") : "ปิด (เปิดในแท็บเสียง)")
@@ -309,8 +318,12 @@ struct ModelsTab: View {
             Card(title: "โมเดลที่ใช้ตอบ") {
                 HStack {
                     Picker("ค่าเริ่มต้น", selection: $defaultModel) {
-                        Text("อัตโนมัติ (cloud ตัวแรกที่พร้อม แล้วสำรองด้วยโมเดลในเครื่อง)").tag("auto")
-                        Text("โมเดลในเครื่องเท่านั้น").tag("local")
+                        if Edition.isAPI {
+                            Text("อัตโนมัติ (Claude ตัวแรกที่พร้อม แล้วสำรองด้วยตัวถัดไป)").tag("auto")
+                        } else {
+                            Text("อัตโนมัติ (cloud ตัวแรกที่พร้อม แล้วสำรองด้วยโมเดลในเครื่อง)").tag("auto")
+                            Text("โมเดลในเครื่องเท่านั้น").tag("local")
+                        }
                         ForEach(Array(cloud.enumerated()), id: \.offset) { _, c in
                             Text(c.str("label") ?? "").tag(c.str("id") ?? "")
                         }
@@ -318,10 +331,11 @@ struct ModelsTab: View {
                     .frame(maxWidth: 520)
                     Button("บันทึก") { model.saveEnv(["APRIL_DEFAULT_MODEL": defaultModel]) }.buttonStyle(AccentButtonStyle())
                 }
-                Text("ลำดับ auto: \(m.strs("auto_order").joined(separator: " → ")) → โมเดลในเครื่อง")
+                Text("ลำดับ auto: \(m.strs("auto_order").joined(separator: " → "))\(Edition.isAPI ? "" : " → โมเดลในเครื่อง")")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
             }
 
+            if !Edition.isAPI {
             Card(title: "โมเดลในเครื่อง (ตัวเดียว)", trailing: AnyView(StatusDot(ok: m.obj("ollama").bool("online")))) {
                 HStack(spacing: 10) {
                     StatusDot(ok: local.bool("loaded") == true ? true : local.bool("installed") == true ? nil : false)
@@ -352,8 +366,9 @@ struct ModelsTab: View {
                         .font(.system(size: 11.5)).foregroundStyle(Theme.warn)
                 }
             }
+            }
 
-            Card(title: "โมเดล cloud", trailing: AnyView(
+            Card(title: Edition.isAPI ? "โมเดล Claude" : "โมเดล cloud", trailing: AnyView(
                 Button("ตรวจตอนนี้") { model.checkModels() }.buttonStyle(QuietButtonStyle()).disabled(model.busy))) {
                 Text("พร้อมใช้ \(cloud.filter { $0.bool("ready") == true }.count) จาก \(cloud.count) ตัว — ตั้งคีย์ในการ์ดด้านล่าง")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -414,7 +429,10 @@ struct CloudKeysCard: View {
     let model: SystemModel
     @ViewState private var values: [String: String] = [:]
 
-    private static let fields: [(String, String, Bool, String?)] = [
+    private static var fields: [(String, String, Bool, String?)] {
+        Edition.isAPI ? allFields.filter { $0.0 == "ANTHROPIC_API_KEY" } : allFields
+    }
+    private static let allFields: [(String, String, Bool, String?)] = [
         ("ANTHROPIC_API_KEY", "Claude (Anthropic) API key", true, "https://console.anthropic.com/settings/keys"),
         ("OLLAMA_API_KEY", "Ollama Cloud API key", true, "https://ollama.com/settings/keys"),
         ("OPENAI_API_KEY", "OpenAI API key", true, "https://platform.openai.com/api-keys"),
@@ -426,7 +444,9 @@ struct CloudKeysCard: View {
     var body: some View {
         let masked = model.config.obj("keys")
         Card(title: "คีย์ cloud") {
-            Text("ไม่ใส่คีย์ = April ใช้โมเดลในเครื่องอย่างเดียว · ใส่แล้วข้อความที่ถามจะถูกส่งไปผู้ให้บริการนั้น · ช่องว่าง = คงค่าเดิม")
+            Text(Edition.isAPI
+                 ? "AprilAPI ต้องมีคีย์ Claude จึงจะตอบได้ · ข้อความที่ถามถูกส่งให้ Anthropic (ข้อมูลส่วนตัวถูกปิดบังก่อน — แท็บความเป็นส่วนตัว) · ช่องว่าง = คงค่าเดิม"
+                 : "ไม่ใส่คีย์ = April ใช้โมเดลในเครื่องอย่างเดียว · ใส่แล้วข้อความที่ถามจะถูกส่งไปผู้ให้บริการนั้น · ช่องว่าง = คงค่าเดิม")
                 .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             ForEach(Self.fields, id: \.0) { f in
                 HStack {
@@ -834,7 +854,7 @@ struct ConnectionsTab: View {
         TabScroll {
             HStack(alignment: .top, spacing: 12) {
                 Card(title: "API ของ April", trailing: AnyView(StatusDot(ok: app.backend.online))) {
-                    KV(k: "ในเครื่องนี้", v: "http://127.0.0.1:\(Int(c.num("port") ?? 8100))")
+                    KV(k: "ในเครื่องนี้", v: "http://127.0.0.1:\(Int(c.num("port") ?? Double(Edition.port)))")
                     KV(k: "เปิดให้", v: c.str("host") == "0.0.0.0" ? "เครื่องอื่นในเครือข่าย" : "เครื่องนี้เท่านั้น")
                     KV(k: "Token", v: c.bool("api_token_set") == true ? "ตั้งแล้ว" : "ไม่มี")
                     Text("POST /chat (SSE) · POST /chat/sync · /api/* — ดู README").font(.system(size: 11.5)).foregroundStyle(Theme.muted)

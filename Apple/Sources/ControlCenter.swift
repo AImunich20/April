@@ -47,7 +47,7 @@ enum Fmt {
 
 enum SysTab: String, CaseIterable, Identifiable {
     case overview = "ภาพรวม", ram = "RAM", tasks = "งาน", scheduled = "ตั้งเวลา", models = "โมเดล", logs = "Log",
-         memory = "ความจำ", persona = "คาแรคเตอร์", tools = "เครื่องมือ", voice = "เสียง", vision = "การมองเห็น",
+         memory = "ความจำ", privacy = "ความเป็นส่วนตัว", persona = "คาแรคเตอร์", tools = "เครื่องมือ", voice = "เสียง", vision = "การมองเห็น",
          connections = "การเชื่อมต่อ",
          update = "อัปเดต"
     var id: String { rawValue }
@@ -60,6 +60,7 @@ enum SysTab: String, CaseIterable, Identifiable {
         case .models: "cpu"
         case .logs: "terminal"
         case .memory: "brain"
+        case .privacy: "lock.shield"
         case .persona: "person.crop.circle.badge.checkmark"
         case .tools: "wrench.adjustable"
         case .voice: "waveform"
@@ -123,6 +124,9 @@ final class SystemModel {
     var tools: JSON = [:]
     var toolResult: JSON?
     var visionInfo: JSON = [:]
+    var privacy: JSON = [:]
+    var profile: JSON = [:]
+    var redactPreview: JSON?
     var backendVersion: String?
     var saved: String?
 
@@ -152,6 +156,11 @@ final class SystemModel {
             }
         case .logs: if events.isEmpty { await load { events = try await api.call("GET", "api/events", query: ["limit": "300"]).arr("events") } }
         case .memory: await load { notes = try await api.call("GET", "notes").arr("items") }
+        case .privacy:
+            await load {
+                privacy = try await api.call("GET", "api/privacy")
+                profile = try await api.call("GET", "api/profile")
+            }
         case .persona:
             await load {
                 persona = try await api.call("GET", "api/persona")
@@ -169,7 +178,7 @@ final class SystemModel {
         switch tab {
         case .overview, .ram, .tasks, .vision: 3
         case .models: 10
-        case .persona, .tools, .connections, .voice: 120   // แก้ไขอยู่ — ไม่รีเฟรชทับบ่อย
+        case .persona, .tools, .connections, .voice, .privacy: 120   // แก้ไขอยู่ — ไม่รีเฟรชทับบ่อย
         case .update: 60
         default: 15
         }
@@ -191,6 +200,32 @@ final class SystemModel {
     func cancelReminder(_ id: Int) { act { try await self.api.call("DELETE", "api/reminders/\(id)") } }
     func addNote(_ text: String) { act { try await self.api.call("POST", "api/notes", json: ["text": text]) } }
     func deleteNote(_ id: Int) { act { try await self.api.call("DELETE", "notes/\(id)") } }
+    func saveProfile(_ body: JSON) { act { try await self.api.call("POST", "api/profile", json: body) } }
+    func deleteProfile(_ id: Int) { act { try await self.api.call("DELETE", "api/profile/\(id)") } }
+    func previewRedact(_ text: String) {
+        act { self.redactPreview = try await self.api.call("POST", "api/privacy/preview", json: ["text": text]) }
+    }
+    func wipeData() {
+        act {
+            try await self.api.call("POST", "api/privacy/wipe", json: ["confirm": "ลบทั้งหมด"])
+            self.saved = "ลบข้อมูลส่วนตัวทั้งหมดแล้ว"
+        }
+    }
+    /// ส่งออกข้อมูลส่วนตัวทั้งหมด (ถอดรหัสแล้ว) เป็น .json — ผู้ใช้เลือกที่เก็บเอง ไฟล์สิทธิ์ 600
+    func exportData() {
+        act {
+            let data = try await self.api.call("POST", "api/privacy/export", timeout: 120)
+            let bytes = try JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
+            let panel = NSSavePanel()
+            let day = Date().formatted(.iso8601.year().month().day())
+            panel.nameFieldStringValue = "\(Edition.appName)-ข้อมูลส่วนตัว-\(day).json"
+            panel.allowedContentTypes = [.json]
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try bytes.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            self.saved = "ส่งออกแล้ว: \(url.lastPathComponent) — ไฟล์นี้ไม่เข้ารหัส เก็บให้ดี"
+        }
+    }
     func unwatch(_ id: Int) { act { try await self.api.call("DELETE", "api/vision/watches/\(id)") } }
     func briefingNow() {
         act {
@@ -343,6 +378,7 @@ struct SystemView: View {
                 case .models: ModelsTab(model: model)
                 case .logs: LogsTab(model: model)
                 case .memory: MemoryTab(model: model)
+                case .privacy: PrivacyTab(model: model)
                 case .persona: PersonaTab(model: model)
                 case .tools: ToolsTab(model: model)
                 case .voice: VoiceTab()
@@ -468,7 +504,7 @@ struct InstallSteps: View {
 
     var body: some View {
         Card {
-            ForEach(Installer.Step.allCases) { s in
+            ForEach(Installer.Step.needed) { s in
                 HStack(spacing: 10) {
                     Group {
                         if installer.done.contains(s) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }

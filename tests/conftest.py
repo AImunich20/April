@@ -5,6 +5,7 @@ import tempfile
 os.environ["APRIL_DATA_DIR"] = tempfile.mkdtemp(prefix="april-test-")
 os.environ["APRIL_NOTIFY_MAC"] = "false"
 os.environ["APRIL_BRIEFING_TIME"] = ""
+os.environ["APRIL_DATA_KEY"] = "11" * 32          # กุญแจทดสอบ — ไม่แตะ Keychain จริง
 for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OLLAMA_API_KEY"):
     os.environ[key] = ""
 

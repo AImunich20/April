@@ -42,11 +42,39 @@ _EVENT_TEXT = {
     "object_appeared": "เห็นวัตถุ: {label}",
 }
 _ANALYZE = {"motion", "animal_appeared"}          # เหตุการณ์ที่ให้ LLM ดูภาพแล้วแจ้งเจ้านาย
+# ไม่มี LLM เบื้องหลัง (AprilAPI — APRIL_VISION_LLM): เฝ้าดูได้เฉพาะสิ่งที่ตรวจจับบนเครื่อง
+_LOCAL_TARGETS = {"person": ("คน", "ใคร", "มนุษย์", "person", "people", "someone", "anyone"),
+                  "face": ("ใบหน้า", "หน้า", "face"), "cat": ("แมว", "cat"), "dog": ("หมา", "สุนัข", "dog")}
 _WATCH_LINE = re.compile(r"#?\s*(\d+)\s*[:：.)-]\s*(YES|NO|ใช่|ไม่ใช่|ไม่)\b\s*[-–—:]?\s*(.*)", re.I)
 
 
 def owner() -> str:
     return settings.owner_name or "บอส"
+
+
+def local_keys(target: str) -> set[str]:
+    """สิ่งที่ตรวจจับบนเครื่องได้จากคำสั่งเฝ้าดู: person/face/cat/dog + คำภาษาอังกฤษ (ชื่อวัตถุของ Core ML เช่น cup)"""
+    t = target.lower()
+    keys = {k for k, words in _LOCAL_TARGETS.items() if any(w in t for w in words)}
+    known = {w for words in _LOCAL_TARGETS.values() for w in words}
+    keys |= {"obj:" + w for w in re.findall(r"[a-z]{3,}", t) if w not in known}
+    return keys
+
+
+def local_seen(keys: set[str], state: dict) -> str:
+    """สิ่งที่เห็นตอนนี้จากผลตรวจจับบนเครื่อง ("" = ไม่เห็น)"""
+    animals = {str(a).lower() for a in state.get("animals") or []}
+    objects = {str(o.get("label", "")).lower(): o for o in state.get("objects") or [] if isinstance(o, dict)}
+    for k in sorted(keys):
+        if k == "person" and state.get("people"):
+            return f"{_TH['person']} {state['people']}"
+        if k == "face" and state.get("faces"):
+            return f"{_TH['face']} {state['faces']}"
+        if k in ("cat", "dog") and k in animals:
+            return _TH[k]
+        if k.startswith("obj:") and k[4:] in objects:
+            return f"วัตถุ: {k[4:]}"
+    return ""
 
 
 @dataclass
@@ -123,7 +151,9 @@ class VisionHub:
                           "height": payload.get("height")}
         self.state = {k: v for k, v in payload.items() if k != "jpeg"} | {"at": now}
         self._motion_since_check = max(self._motion_since_check, float(payload.get("motion") or 0))
-        if self._watch_due(now):
+        if not settings.vision_llm_enabled:
+            self.check_local_watches()
+        elif self._watch_due(now):
             self._spawn(self.check_watches())
         return self._reply()
 
@@ -151,14 +181,21 @@ class VisionHub:
         if payload.get("jpeg"):
             self.frame = {"jpeg": payload["jpeg"], "at": time.time(), "width": payload.get("width"),
                           "height": payload.get("height")}
-        if self.watches and not self._checking:
+        if self.watches and not settings.vision_llm_enabled:
+            self.check_local_watches()
+        elif self.watches and not self._checking:
             self._motion_since_check = 1.0            # เหตุการณ์ = ตรวจสิ่งที่เฝ้าดูทันที
             self._spawn(self.check_watches())
         if settings.vision_alerts:
             if kind == "person_arrived":
                 self._welcome(ev)
-            elif kind in _ANALYZE and self._cool(kind) and self.frame:
-                self._spawn(self.analyze(ev))
+            elif kind in _ANALYZE and self._cool(kind):
+                if settings.vision_llm_enabled and self.frame:
+                    self._spawn(self.analyze(ev))
+                elif not settings.vision_llm_enabled:
+                    # ไม่ส่งภาพให้ LLM เบื้องหลัง — แจ้งตามผลตรวจจับบนเครื่องตรงๆ
+                    ev["note"] = f"{ev['text']}{settings.particle}{owner()}"
+                    self._alert(kind, "การมองเห็น", ev["note"], label=ev.get("label") or "")
         return self._reply()
 
     def _cool(self, kind: str) -> bool:
@@ -260,18 +297,36 @@ class VisionHub:
 
     async def _ask(self, prompt: str) -> str | None:
         """ถามโมเดลเบื้องหลัง (APRIL_VISION_MODEL) พร้อมภาพล่าสุด — ไม่มีเครื่องมือ ไม่เก็บประวัติ"""
-        if self.agent is None or not self.frame:
+        if self.agent is None or not self.frame or not settings.vision_llm_enabled:
             return None
         router = self.agent.router
         model = settings.vision_model or "local"
         if router.catalog.get(model) is None:
-            model = "local"
+            model = "local" if router.catalog.local else None
         msg = {"role": "user", "content": prompt, "images": [self.frame["jpeg"]], "camera": True}
         res = await router.generate([msg], [], model=model)
         if not res.ok:
             log("vision_llm_failed", level="warning", model=res.model, error=res.error)
             return None
         return res.text.strip()
+
+    def check_local_watches(self) -> list[dict]:
+        """เฝ้าดูด้วยผลตรวจจับบนเครื่องอย่างเดียว (ไม่มีภาพออกนอกเครื่อง ไม่เสียค่า API) — ทุกครั้งที่แอปส่งผลมา"""
+        hits: list[dict] = []
+        now = time.time()
+        for w in list(self._active_watches()):
+            seen = local_seen(local_keys(w.target), self.state)
+            if not seen or (w.repeat and now - w.last_hit < REPEAT_COOLDOWN):
+                continue
+            w.hits += 1
+            w.last_hit = now
+            w.last_detail = seen
+            hits.append({"id": w.id, "target": w.target, "detail": seen})
+            self._alert("watch_hit", "สิ่งที่สั่งให้เฝ้าดู", f"เห็นแล้ว{settings.particle}{owner()} — {w.target}: {seen}",
+                        label=w.target)
+            if not w.repeat:
+                self.remove_watch(w.id)
+        return hits
 
     async def check_watches(self) -> list[dict]:
         """ถามโมเดลว่าเห็นสิ่งที่เฝ้าดูหรือยัง -> เจอ = แจ้งเจ้านาย (ครั้งเดียว หรือซ้ำถ้า repeat)"""
@@ -346,7 +401,7 @@ class VisionHub:
                 "events": list(self.events)[:50],
                 "watches": [asdict(w) | {"minutes_left": max(0, round((w.until - time.time()) / 60))}
                             for w in self._active_watches()],
-                "settings": {"model": settings.vision_model, "cloud": settings.vision_cloud,
+                "settings": {"llm": settings.vision_llm_enabled, "model": settings.vision_model, "cloud": settings.vision_cloud,
                              "alerts": settings.vision_alerts, "watch_interval": settings.vision_watch_interval,
                              "alert_cooldown": settings.vision_alert_cooldown,
                              "welcome_after": settings.vision_welcome_after}}

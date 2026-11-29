@@ -19,10 +19,13 @@ from april.llm.openai_compat import OpenAICompatProvider
 from april.config import settings
 from april.llm.types import EventSink, LLMResponse, ToolSpec
 from april.observability import log
+from april.privacy import redact
 
 COOLDOWN = 600
 _STICKY = ("401", "402", "403", "429", "API key", "เกินโควตา", "เกินอัตรา", "เติมเครดิต")
 _NO_VISION = "\n(มีภาพแนบมา {n} ภาพ แต่โมเดลนี้มองภาพไม่ได้ — ตอบจากข้อความที่มี และบอกตรงๆ ถ้าต้องดูภาพจริง)"
+_NO_MODEL = ("ยังไม่มีโมเดลที่ใช้ได้ — ใส่ ANTHROPIC_API_KEY ที่ศูนย์ควบคุม › แท็บโมเดล (คีย์ cloud)"
+             if settings.is_api else "ไม่มีโมเดลที่ใช้ได้")
 _NO_CLOUD = "\n(ภาพจากกล้องไม่ได้ส่งออกนอกเครื่องตามค่าตั้งของเจ้านาย — ใช้ผลตรวจจับที่เป็นข้อความแทน)"
 
 
@@ -88,16 +91,26 @@ class Router:
 
     def plan(self, requested: str | None) -> list[ModelEntry]:
         chain = self.catalog.chain(requested)
-        return [m for m in chain if not self._cooling(m)] or [self.catalog.local]
+        fallback = [self.catalog.local] if self.catalog.local else chain[-1:]   # ทุกตัวพัก -> ยังลองตัวสุดท้าย
+        return [m for m in chain if not self._cooling(m)] or fallback
 
     async def generate(self, messages: list[dict], tools: list[ToolSpec], *, model: str | None = None,
                        on_event: EventSink | None = None,
                        on_fallback: Callable[[str, str, str], None] | None = None) -> LLMResponse:
         chain = self.plan(model)
-        res = LLMResponse(error="ไม่มีโมเดลที่ใช้ได้")
+        res = LLMResponse(error=_NO_MODEL)
         for i, entry in enumerate(chain):
             started = time.monotonic()
-            res = await self.providers[entry.provider].generate(entry, adapt_images(entry, messages), tools, on_event)
+            msgs, sink, guard = adapt_images(entry, messages), on_event, None
+            if not entry.local:
+                # ข้อมูลส่วนบุคคลถูกแทนด้วยรหัสก่อนออกนอกเครื่อง แล้วแปลงกลับในคำตอบ/argument เครื่องมือ (privacy/redact.py)
+                guard = redact.Redactor.for_cloud()
+            if guard:
+                msgs = guard.messages(msgs)
+                sink = guard.stream(on_event) if on_event else None
+            res = await self.providers[entry.provider].generate(entry, msgs, tools, sink)
+            if guard:
+                guard.finish(res)
             self._record(entry, res, time.monotonic() - started)
             if res.ok or res.streamed or i == len(chain) - 1:
                 return res

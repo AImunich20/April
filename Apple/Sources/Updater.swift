@@ -60,7 +60,7 @@ final class Updater {
     func check(verbose: Bool = false) async {
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(Backend.repoSlug)/releases?per_page=30")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("April/\(version)", forHTTPHeaderField: "User-Agent")
+        req.setValue("\(Edition.appName)/\(version)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 20
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
@@ -73,12 +73,12 @@ final class Updater {
             Release(version: (r.str("tag_name") ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "vV")),
                     notes: r.str("body") ?? "",
                     date: r.str("published_at").flatMap { iso.date(from: $0) },
-                    zip: r.arr("assets").first { ($0.str("name") ?? "").hasSuffix(".zip") }
+                    zip: r.arr("assets").first { Edition.isUpdateAsset($0.str("name") ?? "") }
                         .flatMap { $0.str("browser_download_url") }.flatMap(URL.init(string:)),
                     prerelease: r.bool("prerelease") ?? false)
         }
         lastCheck = Date()
-        if let n = newest { message = "มี April \(n.version) ใหม่ (ตอนนี้ \(version))" }
+        if let n = newest { message = "มี \(Edition.appName) \(n.version) ใหม่ (ตอนนี้ \(version))" }
         else if verbose { message = "เป็นรุ่นล่าสุดแล้ว (\(version))" }
     }
 
@@ -102,7 +102,7 @@ final class Updater {
         progress = 0
         defer { working = false; progress = nil }
         let older = UpdatePolicy.newer(version, than: r.version)
-        message = "กำลังดาวน์โหลด April \(r.version)…"
+        message = "กำลังดาวน์โหลด \(Edition.appName) \(r.version)…"
         do {
             let zip = try await Downloader.fetch(URLRequest(url: url)) { [weak self] got, total in
                 Task { @MainActor in if total > 0 { self?.progress = got / total } }
@@ -113,11 +113,16 @@ final class Updater {
             guard await Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, tmp.path]).ok else {
                 throw Installer.Failure(message: "แตกไฟล์อัปเดตไม่ได้")
             }
-            let newApp = tmp.appendingPathComponent("April.app")
-            let got = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+            let newApp = tmp.appendingPathComponent("\(Edition.appName).app")
+            let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
+            let got = info?["CFBundleShortVersionString"] as? String
             guard got == r.version else { throw Installer.Failure(message: "ไฟล์อัปเดตไม่ตรงรุ่น (\(got ?? "?"))") }
+            // กันไฟล์ของอีกแอป (April <-> AprilAPI) มาทับ
+            guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier else {
+                throw Installer.Failure(message: "ไฟล์อัปเดตเป็นของแอปอื่น")
+            }
             await Shell.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
-            message = "กำลังติดตั้ง April \(r.version)…"
+            message = "กำลังติดตั้ง \(Edition.appName) \(r.version)…"
             let app = Bundle.main.bundlePath
             let res = await Shell.run("/bin/bash", ["-c", "rm -rf \"$1.new\" && ditto \"$0\" \"$1.new\" && rm -rf \"$1\" && mv \"$1.new\" \"$1\"",
                                                     newApp.path, app])

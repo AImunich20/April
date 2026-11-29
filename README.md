@@ -26,6 +26,36 @@ ollama pull qwen3.5:4b
 .venv/bin/python -m april models      # ดูว่าโมเดลไหนพร้อมใช้
 ```
 
+## AprilAPI: รุ่น Claude API (ไม่มีโมเดลในเครื่อง)
+
+โค้ดชุดเดียวกัน build ได้ 2 แอป — ทำงานเหมือนกันทุกอย่าง (เสียง Dynamic Island เครื่องมือ ไฟล์ เพลง ความจำ ตัวเตือน กล้อง)
+ต่างกันที่สมองและที่เก็บข้อมูล:
+
+| | April | AprilAPI |
+|---|---|---|
+| โมเดล | ในเครื่อง (Ollama) + cloud สำรอง | Claude Opus → Sonnet → Haiku (`april/models-api.yaml`) |
+| ติดตั้งครั้งแรก | Python + Ollama + โมเดล ~3 GB | Python + package ~200 MB (2–5 นาที) |
+| ต้องมี | — | `ANTHROPIC_API_KEY` (ศูนย์ควบคุม › แท็บโมเดล) |
+| ข้อมูล | `~/Library/Application Support/April` | `~/Library/Application Support/AprilAPI` · พอร์ต 8101 |
+| เข้ารหัสข้อมูลบนเครื่อง | ปิด (เปิดได้) | **เปิด** |
+| ปิดบังข้อมูลก่อนส่ง cloud | เฉพาะช่องโปรไฟล์ที่ตั้งปิดบัง | **เปิด** |
+| กล้องเบื้องหลัง | LLM ดูภาพตอนเฝ้าดู/สรุปเหตุการณ์ | ตรวจจับบนเครื่องอย่างเดียว — ภาพไป Claude เฉพาะตอนสั่ง `look` |
+
+ติดตั้งคู่กันได้ (ความจำ คีย์ และกุญแจแยกกัน) แต่ให้เปิดคีย์ลัด/คำปลุก "April" ไว้แอปเดียว · รันจากโค้ด: `APRIL_EDITION=api`
+
+### ข้อมูลส่วนบุคคลอยู่บนเครื่อง (`april/privacy`, แท็บ "ความเป็นส่วนตัว")
+
+- **เข้ารหัส** (`APRIL_ENCRYPT_DATA`): ประวัติแชท ความจำ โปรไฟล์ ตัวเตือน ประกาศ ประวัติงาน เข้ารหัสทีละช่องด้วย AES-256-GCM
+  กุญแจ 256 บิตอยู่ใน Keychain ของ Mac (`AprilAPI.data-key`) ไม่เขียนลงดิสก์ · เปิด/ปิดแล้วข้อมูลเก่าถูกแปลงให้เอง + VACUUM
+  · ลบกุญแจ = อ่านข้อมูลเก่าไม่ได้อีก (ส่งออกสำรองไว้ก่อน)
+- **ปิดบังก่อนส่ง cloud** (`APRIL_REDACT_CLOUD`): เลขบัตรประชาชน (ตรวจ checksum) เบอร์โทรไทย อีเมล บัตรเครดิต (Luhn)
+  เลขบัญชี ถูกแทนด้วยรหัส เช่น `<<PHONE_3fa29c>>` ก่อนออกนอกเครื่อง แล้วแปลงกลับในคำตอบ token ที่ stream และ argument
+  ของเครื่องมือ — Claude ไม่เห็นค่าจริง แต่ผู้ใช้และเครื่องมือได้ค่าจริงเสมอ · log ถูกกรองแบบเดียวกัน
+  · ไม่ครอบคลุมข้อความในภาพ
+- **โปรไฟล์ส่วนตัวแบบมีหมวด** (ตัวตน ครอบครัว ที่อยู่และการติดต่อ สุขภาพ การเงิน งาน ความชอบ) แต่ละช่องเลือกได้:
+  *ส่งให้โมเดล* · *ปิดบัง* (cloud เห็นเป็นรหัส) · *ในเครื่องเท่านั้น* (ไม่อยู่ใน prompt เลย) — บอก April เองได้ (`save_profile`)
+- **ทดลองปิดบัง** ดูว่าข้อความหนึ่ง cloud จะเห็นอะไร · **ส่งออก** ทุกอย่างเป็น .json · **ลบทั้งหมด** (รวม log) ในคลิกเดียว
+
 ## แอป Mac
 
 ดาวน์โหลด `April-<รุ่น>.dmg` จาก [Releases](https://github.com/AImunich20/April/releases) แล้วลากไปไว้ที่ Applications
@@ -65,6 +95,7 @@ ollama pull qwen3.5:4b
 ```bash
 ./Apple/build.sh            # build -> Apple/build/April.app
 ./Apple/build.sh --dmg      # + Apple/dist/April-<รุ่น>.dmg / .zip
+./Apple/build.sh --edition api [--dmg]   # AprilAPI.app (release.sh ออกทั้ง 2 แอปใน release เดียว)
 ./Apple/release.sh patch    # ออกรุ่นแก้บั๊กขึ้น GitHub Releases (แอปโหมดค่าเริ่มต้นติดตั้งเอง)
 ./Apple/release.sh minor    # ออกรุ่นฟีเจอร์ใหม่ (แอปแจ้งให้ผู้ใช้กดอัปเดตเอง)
 ./Apple/release.sh patch --beta   # ออกเป็นรุ่นทดสอบ
@@ -79,6 +110,7 @@ ollama pull qwen3.5:4b
 |---|---|
 | ข้อมูล | `current_datetime` · `calculate` (คิดเลขแม่นยำ) · `web_search` · `read_webpage` |
 | ความจำ | `remember` · `recall` · `forget` ความจำเรื่องเจ้านายถูกใส่ใน system prompt ทุกบทสนทนา |
+| โปรไฟล์ | `save_profile` · `delete_profile` ข้อมูลส่วนตัวแบบมีหมวด พร้อมระดับการแชร์ต่อช่อง |
 | ตัวเตือน | `set_reminder` · `list_reminders` · `cancel_reminder` |
 | เครื่อง Mac | `system_status` (แบต CPU RAM ดิสก์) · `open_app` · `open_url` (ลิงก์หรือชื่อเว็บ) · `notify` |
 | ไฟล์ | `find_files` (Spotlight: ชื่อหรือเนื้อหา, กรองชนิด/โฟลเดอร์) · `read_file` (ข้อความ โค้ด CSV PDF Word/RTF รูปภาพ โฟลเดอร์) · `open_file` (เปิด / ชี้ใน Finder) |

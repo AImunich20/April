@@ -13,6 +13,7 @@ dependencies = [
     "ddgs",
     "trafilatura",
     "pypdf",
+    "cryptography",
 ]
 
 [project.optional-dependencies]
@@ -29,7 +30,7 @@ build-backend = "setuptools.build_meta"
 include = ["april*"]
 
 [tool.setuptools.package-data]
-april = ["models.yaml"]
+april = ["models.yaml", "models-api.yaml"]
 
 [tool.setuptools.dynamic]
 version = {file = "VERSION"}

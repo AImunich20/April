@@ -71,6 +71,23 @@ func renderPreviews() {
     save(SystemView().environment(app).environment(app.talk).environment(app.wake).environment(app.hotkey)
             .background(Theme.canvas), "control-center-vision", CGSize(width: 1060, height: 1180))
 
+    // แท็บความเป็นส่วนตัว (ข้อมูลตัวอย่าง)
+    sys.tab = .privacy
+    sys.privacy = ["edition": "api", "encrypted": true, "key_location": "Keychain: AprilAPI.data-key", "redact": true,
+                   "vision_llm": false, "db_path": "~/Library/Application Support/AprilAPI/data/april.db",
+                   "cloud_models": ["Claude Opus 5.5", "Claude Sonnet 5.5", "Claude Haiku 5.5"],
+                   "counts": ["profile": 4, "notes": 6, "sessions": 9, "reminders_pending": 2]]
+    sys.profile = ["categories": ["ตัวตน": "share", "ครอบครัว": "share", "ที่อยู่และการติดต่อ": "mask", "สุขภาพ": "mask",
+                                  "การเงิน": "local", "งาน": "share", "ความชอบ": "share", "อื่นๆ": "share"],
+                   "items": [["id": 1, "category": "ตัวตน", "label": "ชื่อเล่น", "value": "บอส", "share": "share"],
+                             ["id": 2, "category": "ครอบครัว", "label": "แม่", "value": "คุณสมศรี", "share": "share"],
+                             ["id": 3, "category": "ที่อยู่และการติดต่อ", "label": "เบอร์แม่", "value": "081-234-5678", "share": "mask"],
+                             ["id": 4, "category": "การเงิน", "label": "บัญชีเงินเดือน", "value": "123-4-56789-0", "share": "local"]]]
+    sys.redactPreview = ["sent": "โทรหาแม่ <<PHONE_35416b>> ส่งบิลไปที่ <<EMAIL_219bd0>>",
+                         "found": [["token": "<<PHONE_35416b>>", "value": "081-234-5678"], ["token": "<<EMAIL_219bd0>>", "value": "boss@example.com"]]]
+    save(SystemView().environment(app).environment(app.talk).environment(app.wake).environment(app.hotkey)
+            .background(Theme.canvas), "control-center-privacy", CGSize(width: 1060, height: 1100))
+
     // หน้าต่างทดสอบการมองเห็น: ภาพสด + กรอบสีอ่อน + แชท
     app.lab.messages = [
         LabMessage(me: true, text: "ผมถืออะไรอยู่"),

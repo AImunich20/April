@@ -13,8 +13,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _auto(value: str, default: bool) -> bool:
+    """ค่าตั้งแบบ auto/true/false — auto (หรือว่าง) = ตามรุ่นของแอป"""
+    v = (value or "auto").strip().lower()
+    return default if v == "auto" else v in ("1", "true", "yes", "on")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="APRIL_", env_file=ROOT / ".env", extra="ignore")
+
+    # รุ่นของแอป: local = April (โมเดลในเครื่อง + cloud สำรอง) · api = AprilAPI (Claude API อย่างเดียว ไม่มี Ollama)
+    edition: str = "local"
 
     # ตัวตน
     name: str = "April"
@@ -54,11 +63,43 @@ class Settings(BaseSettings):
     vision_alert_cooldown: float = 120.0  # เหตุการณ์ชนิดเดียวกันแจ้งซ้ำได้หลังกี่วินาที
     vision_welcome_after: float = 600.0   # หายจากหน้ากล้องนานกว่านี้แล้วกลับมา = ทักทาย + สรุปสิ่งที่พลาด
 
+    # ข้อมูลส่วนบุคคล (april/privacy) — auto = เปิดใน AprilAPI ปิดใน April
+    encrypt_data: str = "auto"            # เข้ารหัสฐานข้อมูลบนเครื่อง (กุญแจอยู่ใน Keychain ของ Mac)
+    redact_cloud: str = "auto"            # ปิดบังเลขบัตร เบอร์โทร อีเมล บัญชี ก่อนส่งให้โมเดล cloud
+    vision_llm: str = "auto"              # ให้ LLM ดูภาพเบื้องหลัง (เฝ้าดู/สรุปเหตุการณ์) — AprilAPI ปิด: ใช้ผลตรวจจับบนเครื่อง
+
     # API key (ชื่อมาตรฐาน ไม่มี prefix)
     anthropic_api_key: str = Field("", validation_alias=AliasChoices("ANTHROPIC_API_KEY", "APRIL_ANTHROPIC_API_KEY"))
     openai_api_key: str = Field("", validation_alias=AliasChoices("OPENAI_API_KEY", "APRIL_OPENAI_API_KEY"))
     gemini_api_key: str = Field("", validation_alias=AliasChoices("GEMINI_API_KEY", "APRIL_GEMINI_API_KEY"))
     ollama_api_key: str = Field("", validation_alias=AliasChoices("OLLAMA_API_KEY", "APRIL_OLLAMA_API_KEY"))
+
+    @property
+    def is_api(self) -> bool:
+        return self.edition.strip().lower() == "api"
+
+    @property
+    def app_name(self) -> str:
+        return "AprilAPI" if self.is_api else "April"
+
+    @property
+    def encrypt(self) -> bool:
+        return _auto(self.encrypt_data, self.is_api)
+
+    @property
+    def redact(self) -> bool:
+        return _auto(self.redact_cloud, self.is_api)
+
+    @property
+    def vision_llm_enabled(self) -> bool:
+        return _auto(self.vision_llm, not self.is_api)
+
+    @property
+    def catalog_file(self) -> Path:
+        """AprilAPI ใช้แค็ตตาล็อก Claude อย่างเดียว (เว้นแต่ตั้ง APRIL_MODELS_FILE เอง)"""
+        if self.is_api and self.models_file == Path(__file__).resolve().parent / "models.yaml":
+            return self.models_file.with_name("models-api.yaml")
+        return self.models_file
 
     @property
     def db_path(self) -> Path:

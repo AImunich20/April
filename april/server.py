@@ -29,7 +29,7 @@ from april import __version__, control_api
 from april.agent.loop import Agent
 from april.config import settings
 from april.llm.ollama import OllamaProvider
-from april.memory.store import Store
+from april.memory.store import open_store
 from april.scheduler import Scheduler
 from april.vision import hub
 
@@ -52,7 +52,7 @@ def create_app(agent: Agent | None = None, run_scheduler: bool = True) -> FastAP
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        state["agent"] = agent or Agent(Store(settings.db_path))
+        state["agent"] = agent or Agent(open_store())
         state["agent"].store.mark_interrupted_runs()
         hub.attach(state["agent"])
         if run_scheduler:
@@ -62,7 +62,7 @@ def create_app(agent: Agent | None = None, run_scheduler: bool = True) -> FastAP
         if "scheduler" in state:
             await state["scheduler"].stop()
 
-    app = FastAPI(title="April", version=__version__, lifespan=lifespan, dependencies=[Depends(require_token)])
+    app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan, dependencies=[Depends(require_token)])
 
     def get_agent() -> Agent:
         return state["agent"]
@@ -73,7 +73,9 @@ def create_app(agent: Agent | None = None, run_scheduler: bool = True) -> FastAP
 
     @app.get("/health")
     async def health():
-        return {"ok": True, "name": settings.name, "version": __version__, "ollama": await OllamaProvider().health()}
+        ollama = {"online": False, "error": "AprilAPI ไม่ใช้ Ollama"} if settings.is_api else await OllamaProvider().health()
+        return {"ok": True, "name": settings.name, "version": __version__, "edition": settings.edition,
+                "ollama": ollama}
 
     @app.get("/models")
     async def models():

@@ -88,7 +88,7 @@ final class AppState {
 
     func openLogs() {
         guard let root = backend.root else { return }
-        NSWorkspace.shared.open(root.appendingPathComponent("data/logs"))
+        NSWorkspace.shared.open((backend.dataDir ?? root.appendingPathComponent("data")).appendingPathComponent("logs"))
     }
 
     func stopAndQuit() {
@@ -117,7 +117,7 @@ struct AprilApp: App {
     @ViewState private var app = AppState.shared
 
     var body: some Scene {
-        Window("April", id: "main") {
+        Window(Edition.appName, id: "main") {
             RootView()
                 .preferredColorScheme(.dark)
                 .environment(app)
@@ -133,7 +133,7 @@ struct AprilApp: App {
         .defaultSize(width: 1240, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("April") {
+            CommandMenu(Edition.appName) {
                 Button("เรียก April (\(app.hotkey.choice.label))") { app.summon() }
                 Button("ทดสอบการมองเห็น (พิมพ์คุย + ภาพสด)") { app.openVisionLab() }.keyboardShortcut("e", modifiers: [.command, .shift])
                 Divider()
@@ -160,7 +160,7 @@ struct MenuBarContent: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
-        Text(app.backend.online ? "April ออนไลน์" : "April ออฟไลน์")
+        Text("\(Edition.appName) \(app.backend.online ? "ออนไลน์" : "ออฟไลน์")")
         Button("เรียก April  \(app.hotkey.choice.label)") { app.summon() }
         Button("ศูนย์ควบคุม") { app.openControlCenter() }
         Toggle("เรียกด้วยเสียง \"April\"", isOn: Binding(get: { app.wake.enabled }, set: { app.wake.enabled = $0 }))
