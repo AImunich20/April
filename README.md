@@ -80,7 +80,9 @@ ollama pull qwen3.5:4b
 | ข้อมูล | `current_datetime` · `calculate` (คิดเลขแม่นยำ) · `web_search` · `read_webpage` |
 | ความจำ | `remember` · `recall` · `forget` ความจำเรื่องเจ้านายถูกใส่ใน system prompt ทุกบทสนทนา |
 | ตัวเตือน | `set_reminder` · `list_reminders` · `cancel_reminder` |
-| เครื่อง Mac | `system_status` (แบต CPU RAM ดิสก์) · `open_app` · `open_url` · `notify` |
+| เครื่อง Mac | `system_status` (แบต CPU RAM ดิสก์) · `open_app` · `open_url` (ลิงก์หรือชื่อเว็บ) · `notify` |
+| ไฟล์ | `find_files` (Spotlight: ชื่อหรือเนื้อหา, กรองชนิด/โฟลเดอร์) · `read_file` (ข้อความ โค้ด CSV PDF Word/RTF รูปภาพ โฟลเดอร์) · `open_file` (เปิด / ชี้ใน Finder) |
+| เพลง | `play_music` (คลัง Music -> ไฟล์ในเครื่อง -> YouTube) · `music_control` (เล่น/หยุด/ข้าม/ย้อน/เพลงอะไรอยู่/ระดับเสียง · Music หรือ Spotify) |
 | การมองเห็น | `look` (ภาพจริงจากกล้อง + ผลตรวจจับ) · `vision_events` · `watch_for` · `list_watches` · `stop_watching` |
 
 **งานเชิงรุก** (`april/scheduler.py`): ตัวเตือนที่ถึงเวลาจะแจ้งขึ้นจอ Mac และเก็บไว้ใน `/announcements`
@@ -163,6 +165,9 @@ april/
 - `read_webpage` ไม่เปิดที่อยู่ในเครื่องหรือวง LAN (กัน SSRF) และตรวจปลายทางทุกครั้งที่ redirect
 - `calculate` ประเมินผลเองจาก AST ไม่ใช้ `eval` และกันตัวเลขยกกำลังหรือ factorial ที่ใหญ่จนเครื่องค้าง
 - ปิดเครื่องมือที่สั่งงานเครื่องทั้งหมดได้ด้วย `APRIL_ALLOW_ACTIONS=false`
+- ไฟล์: เข้าถึงได้เฉพาะใต้ `APRIL_FILE_ROOTS` (ค่าเริ่มต้น = โฟลเดอร์บ้าน) หลัง resolve symlink · ไฟล์ลับ (`.ssh` `.gnupg` `.aws`
+  `.env` คีย์/ใบรับรอง Keychain ฯลฯ) ค้นไม่เจอ อ่านไม่ได้ เปิดไม่ได้ เพราะเนื้อหาที่อ่านถูกส่งให้โมเดล (อาจเป็น cloud) ·
+  `open_file` ไม่เปิดไฟล์ที่รันได้ (`.app` `.command` `.sh` `.pkg` …) · ครั้งแรกที่สั่งเพลง macOS จะถามสิทธิ์ Automation ของแอป Music/Spotify
 - argument ทุกตัวจากโมเดลถูกตรวจกับ schema ก่อนรันเสมอ
 
 ## ทดสอบ

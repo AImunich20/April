@@ -24,7 +24,7 @@ from april.config import settings
 from april.llm.router import Router
 from april.memory.store import Store
 from april.observability import log
-from april.tools import builtin, vision  # noqa: F401 — ลงทะเบียนเครื่องมือในตัว
+from april.tools import builtin, files, media, vision  # noqa: F401 — ลงทะเบียนเครื่องมือในตัว
 from april.tools.registry import ToolContext, ToolRegistry, registry as default_registry
 
 Emit = Callable[[dict], None]

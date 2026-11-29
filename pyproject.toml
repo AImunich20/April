@@ -12,6 +12,7 @@ dependencies = [
     "pyyaml",
     "ddgs",
     "trafilatura",
+    "pypdf",
 ]
 
 [project.optional-dependencies]

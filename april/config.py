@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     history_messages: int = 30            # ข้อความล่าสุดของ session ที่ส่งให้โมเดล
     tool_timeout_seconds: float = 30.0
     checklist_enabled: bool = False       # คิดก่อนตอบ ตรวจก่อนส่ง (agent/checklist.py)
-    allow_actions: bool = True            # False = ปิดเครื่องมือที่ทำงานกับเครื่อง (เปิดแอป/เว็บ/แจ้งเตือน)
+    allow_actions: bool = True            # False = ปิดเครื่องมือที่ทำงานกับเครื่อง (เปิดแอป/เว็บ/ไฟล์/เพลง/แจ้งเตือน)
+    file_roots: str = ""                  # โฟลเดอร์ที่ find_files/read_file/open_file เข้าถึงได้ (คั่นด้วย , · ว่าง = โฟลเดอร์บ้าน)
 
     # งานเชิงรุก
     briefing_time: str = ""               # "07:30" = สรุปประจำวันทุกเช้า (ว่าง = ปิด)

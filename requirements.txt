@@ -7,3 +7,4 @@ pydantic-settings
 pyyaml
 ddgs
 trafilatura
+pypdf

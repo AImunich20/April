@@ -6,7 +6,7 @@ april/tools/builtin.py
   ความจำ       remember, recall, forget
   ตัวเตือน      set_reminder, list_reminders, cancel_reminder
   เครื่อง Mac   system_status, open_app, open_url, notify          (action — ทำงานกับเครื่องจริง)
-  (การมองเห็นอยู่ที่ tools/vision.py)
+  (ไฟล์อยู่ที่ tools/files.py · เพลงอยู่ที่ tools/media.py · การมองเห็นอยู่ที่ tools/vision.py)
 ไม่มีเครื่องมือรันคำสั่ง shell — ทุกอย่างที่ทำกับเครื่องผ่านคำสั่งที่กำหนดไว้แล้วเท่านั้น
 """
 
@@ -276,9 +276,12 @@ async def open_app(name: str) -> str:
     return f"เปิด {name} แล้ว"
 
 
-@registry.tool("open_url", "เปิดลิงก์เว็บในเบราว์เซอร์ของเจ้านาย",
+@registry.tool("open_url", "เปิดหน้าเว็บในเบราว์เซอร์ของเจ้านาย (ลิงก์เต็มหรือชื่อเว็บ เช่น youtube.com)",
                {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}, action=True)
 async def open_url(url: str) -> str:
+    url = url.strip()
+    if "://" not in url and re.match(r"^[\w.-]+\.[a-z]{2,}(/\S*)?$", url, re.I):
+        url = "https://" + url       # "youtube.com" -> https://youtube.com
     if urlparse(url).scheme not in ("http", "https"):
         return "ERROR: เปิดได้เฉพาะลิงก์ http/https"
     if not _is_mac():
